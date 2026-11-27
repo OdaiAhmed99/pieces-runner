@@ -1,0 +1,8 @@
+node_modules
+dist
+.build
+engine/main.js*
+pieces/@*
+build-manifest.json
+.git
+python/__pycache__

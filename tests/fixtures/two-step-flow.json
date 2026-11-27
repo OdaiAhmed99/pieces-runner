@@ -1,0 +1,63 @@
+{
+  "id": "sample-two-step",
+  "displayName": "Webhook -> HTTP GET -> HTTP POST",
+  "trigger": {
+    "name": "trigger",
+    "valid": true,
+    "displayName": "Catch Webhook",
+    "type": "PIECE_TRIGGER",
+    "lastUpdatedDate": "2026-11-27T00:00:00.000Z",
+    "settings": {
+      "pieceName": "@activepieces/piece-webhook",
+      "pieceVersion": "~0.1.0",
+      "triggerName": "catch_webhook",
+      "input": {},
+      "propertySettings": {}
+    },
+    "nextAction": {
+      "name": "step_1",
+      "valid": true,
+      "displayName": "Get user",
+      "type": "PIECE",
+      "lastUpdatedDate": "2026-11-27T00:00:00.000Z",
+      "settings": {
+        "pieceName": "@activepieces/piece-http",
+        "pieceVersion": "~0.13.0",
+        "actionName": "send_request",
+        "input": {
+          "method": "GET",
+          "url": "{{trigger.output.body.baseUrl}}/users/{{trigger.output.body.userId}}",
+          "headers": {},
+          "queryParams": {},
+          "body_type": "none",
+          "response_is_binary": false
+        },
+        "propertySettings": {},
+        "errorHandlingOptions": { "continueOnFailure": { "value": false }, "retryOnFailure": { "value": false } }
+      },
+      "nextAction": {
+        "name": "step_2",
+        "valid": true,
+        "displayName": "Post greeting",
+        "type": "PIECE",
+        "lastUpdatedDate": "2026-11-27T00:00:00.000Z",
+        "settings": {
+          "pieceName": "@activepieces/piece-http",
+          "pieceVersion": "~0.13.0",
+          "actionName": "send_request",
+          "input": {
+            "method": "POST",
+            "url": "{{trigger.output.body.baseUrl}}/greetings",
+            "headers": { "Content-Type": "application/json" },
+            "queryParams": {},
+            "body_type": "json",
+            "body": { "data": { "message": "Hello {{step_1.output.body.name}}" } },
+            "response_is_binary": false
+          },
+          "propertySettings": {},
+          "errorHandlingOptions": { "continueOnFailure": { "value": false }, "retryOnFailure": { "value": false } }
+        }
+      }
+    }
+  }
+}

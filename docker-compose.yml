@@ -1,0 +1,36 @@
+# Add this service to the Django compose file, or run it on its own:
+#   RUNNER_TOKEN=... docker compose up -d --build
+# Rebuild with another ref or piece list:
+#   docker compose build --build-arg ACTIVEPIECES_REF=0.91.0 --build-arg PIECES=http,gmail,slack
+services:
+  pieces-runner:
+    build:
+      context: .
+      args:
+        ACTIVEPIECES_REF: ${ACTIVEPIECES_REF:-}
+        PIECES: ${PIECES:-}
+    image: pieces-runner:local
+    restart: unless-stopped
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN}
+      ENGINE_POOL_SIZE: ${ENGINE_POOL_SIZE:-2}
+      ENGINE_MAX_JOBS: ${ENGINE_MAX_JOBS:-1}
+      ENGINE_MEMORY_MB: ${ENGINE_MEMORY_MB:-256}
+      JOB_TIMEOUT_MS: ${JOB_TIMEOUT_MS:-60000}
+      DJANGO_STORE_URL: ${DJANGO_STORE_URL:-}
+      DJANGO_STORE_TOKEN: ${DJANGO_STORE_TOKEN:-}
+    # No published ports: Django reaches it as http://pieces-runner:8080 on the internal network.
+    expose:
+      - "8080"
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health',{headers:{authorization:'Bearer '+process.env.RUNNER_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+networks:
+  internal:
+    internal: true

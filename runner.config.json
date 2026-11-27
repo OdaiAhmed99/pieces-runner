@@ -1,0 +1,11 @@
+{
+  "activepiecesRef": "0.91.0",
+  "pieces": [
+    "gmail",
+    "google-drive",
+    "slack",
+    "twilio",
+    "http",
+    "webhook"
+  ]
+}
