@@ -20,7 +20,7 @@ npm ci && npm run build   # the runner itself
 `runner.config.json`:
 
 ```json
-{ "activepiecesRef": "0.91.0", "pieces": ["gmail", "google-drive", "slack", "twilio", "http", "webhook"] }
+{ "activepiecesRef": "0.91.0", "pieces": ["gmail", "google-drive", "slack", "twilio", "http", "webhook", "telegram-bot"] }
 ```
 
 `build.sh` clones the ref into `.build/activepieces`, installs only the packages it needs, bundles
@@ -43,6 +43,8 @@ RUNNER_TOKEN=change-me PORT=8080 npm start
 | `ENGINE_MEMORY_MB` | `256` | `--max-old-space-size` per engine |
 | `JOB_TIMEOUT_MS` | `60000` | Per-job timeout |
 | `DJANGO_STORE_URL` / `DJANGO_STORE_TOKEN` | unset | Where store-piece entries go; in-memory per run when unset |
+| `PUBLIC_URL` | `http://localhost/api/` | Public base URL pieces see as the server URL (must end in `/api/`) |
+| `OAUTH_<PIECE>_CLIENT_ID` / `_CLIENT_SECRET` | unset | Optional fallback OAuth app per piece, e.g. `OAUTH_GOOGLE_DRIVE_CLIENT_ID`. Request values win |
 
 Docker (internal network only, healthcheck included):
 
@@ -84,6 +86,47 @@ A failed flow returns HTTP 200 with `ok: false`, `status: "FAILED"` and `failedS
 Steps reference connections as `{{connections['client-42-gmail']}}`; a flow can only use the
 connections sent with that request. Step inputs in the response have `auth` redacted.
 
+`POST /validate-auth` `{piece, auth}` → `{ok: true, valid, error?}`. Runs the piece's own
+auth check through the engine. A piece that declares no check answers `valid: true`.
+
+### OAuth2 (stateless)
+
+The runner never stores client secrets or tokens. Django sends them and stores what comes back.
+
+`POST /oauth/authorize-url`
+
+```json
+{ "piece": "gmail", "clientId": "123.apps.googleusercontent.com",
+  "redirectUrl": "https://app.example.com/oauth/callback/", "state": "<random, kept in the session>",
+  "props": { "subdomain": "acme" }, "scopes": ["optional subset of the piece's scopes"] }
+```
+→ `{ "ok": true, "url": "https://accounts.google.com/...", "codeVerifier": "<only for PKCE pieces>", "grantType": "authorization_code" }`
+
+Built from the piece's metadata the same way Activepieces does it: `access_type=offline`,
+`prompt=consent` (or the piece's own `prompt`/`omit`), the piece's `extra` params, PKCE (plain or
+S256) when the piece asks for it, and `{placeholder}` props in `authUrl`/`tokenUrl`/`scope`
+(a missing required one is a 400 naming the field).
+
+`POST /oauth/exchange`
+
+```json
+{ "piece": "gmail", "clientId": "...", "clientSecret": "...",
+  "redirectUrl": "https://app.example.com/oauth/callback/", "code": "<from the callback>",
+  "codeVerifier": "<if authorize-url returned one>", "props": {} }
+```
+→ `{ "ok": true, "connection": { "type": "OAUTH2", "access_token", "refresh_token", "expires_in", "claimed_at", "token_type", "scope", "data", "token_url", "client_id", "client_secret", "redirect_url", "grant_type", "authorization_method", "props" } }`
+
+Store `connection` encrypted and pass it unchanged as `auth` (`/run-action`) or in `connections`
+(`/run-flow`). Client-credentials pieces: call `/oauth/exchange` without `code` (no popup).
+The client is sent in the body or a Basic header, as the piece declares.
+A vendor error comes back as `{ok: false, error: "Token request failed (invalid_grant): ...", details: {oauthError, vendorStatus}}`
+(400 for `invalid_grant`, 502 otherwise).
+
+`POST /oauth/refresh` `{piece, connection, clientSecret?, clientId?, force?}` →
+`{ok: true, refreshed, connection}`. Refreshes when the token expires within 15 minutes (or
+`force`), keeps the old `refresh_token` if the vendor sends none, and skips connections without a
+refresh token. Call it before each run and save `connection` when `refreshed` is true.
+
 `GET /pieces` lists installed pieces with their actions, triggers and props.
 `GET /health` returns pool status and the build manifest.
 
@@ -102,9 +145,71 @@ client.piece("gmail", auth=connector.credentials()).send_email(
 result = client.run_flow(flow.json, {"body": request_json}, {"client-42-gmail": creds}, run_id=str(run.id))
 ```
 
+OAuth2, connection test:
+
+```python
+start = client.authorize_url("gmail", client_id, redirect_url, state)   # {"url", "codeVerifier"?}
+conn = client.exchange("gmail", client_id, client_secret, redirect_url, code, code_verifier=verifier)
+fresh = client.refresh("gmail", conn, client_secret)                     # {"refreshed", "connection"}
+client.validate_auth("telegram-bot", "123:abc")                         # {"valid", "error"?}
+```
+
+`exchange` and `refresh` are never retried (a code works once; some vendors rotate refresh tokens).
+
 It retries 5xx and network errors with exponential backoff and raises `PiecesBadRequest`,
 `PiecesAuthError`, `PiecesNotFound`, `PiecesStepFailed`, `PiecesTimeout` or `PiecesUnavailable`.
 Python can't take `from` as a keyword, so call `client.run("gmail", "send_email", {"from": ...})` for that prop.
+
+## Configuration (.env)
+
+What a developer sets, and where. Copy `.env.example`.
+
+**Runner** (this service):
+
+| Setting | Example | Notes |
+| --- | --- | --- |
+| `RUNNER_TOKEN` | long random string | Required. The same value goes in Django |
+| `PORT` | `8080` | |
+| `ENGINE_POOL_SIZE`, `ENGINE_MAX_JOBS`, `ENGINE_MEMORY_MB`, `JOB_TIMEOUT_MS` | `2`, `1`, `256`, `60000` | Pool size, jobs per engine, heap cap, per-job timeout |
+| `PUBLIC_URL` | `https://app.example.com/api/` | Optional |
+| `DJANGO_STORE_URL`, `DJANGO_STORE_TOKEN` | `http://django:8000/api/pieces-store/` | Optional: persist the store piece |
+| `OAUTH_<PIECE>_CLIENT_ID`, `OAUTH_<PIECE>_CLIENT_SECRET` | `OAUTH_GMAIL_CLIENT_ID=...` | Optional fallback. Prefer keeping these in Django |
+
+**Django** (the app that calls the runner):
+
+| Setting | Example | Notes |
+| --- | --- | --- |
+| `RUNNER_URL` | `http://pieces-runner:8080` | Internal address. Never public |
+| `RUNNER_TOKEN` | same as above | |
+| `OAUTH_REDIRECT_URL` | `https://app.example.com/oauth/callback/` | Public Django callback. Register this exact URL in every vendor's OAuth app |
+| Per-vendor client id + secret | Google, Slack, ... | One OAuth app per vendor, registered by you. Keep them in Django (env or an encrypted admin model) and send them per request |
+| Encryption key for stored connections | `FIELD_ENCRYPTION_KEY` | Tokens and secrets are stored encrypted in Django |
+
+Network: the runner needs outbound internet (vendor APIs and token endpoints) and must not be
+reachable from outside. Only Django talks to it. Put it where it cannot reach internal services
+pieces should not call (or set the engine's strict network mode).
+
+## Adding OAuth to Django
+
+1. **Register an OAuth app** with the vendor (e.g. a Google Cloud OAuth client). Set its redirect
+   URL to `OAUTH_REDIRECT_URL` and copy the client id and secret into Django.
+2. **Start view** (`GET /oauth/<piece>/start/`): make a random `state`, call
+   `client.authorize_url(piece, client_id, OAUTH_REDIRECT_URL, state, props=...)`, keep `state`,
+   `piece` and `codeVerifier` in the session, redirect the user to `url`. Pieces with
+   `{placeholders}` (e.g. a Zendesk subdomain) need those props asked for first.
+3. **Callback view** (`GET /oauth/callback/`): check `state` against the session, then
+   `conn = client.exchange(piece, client_id, client_secret, OAUTH_REDIRECT_URL, request.GET["code"], code_verifier=...)`.
+   On `PiecesBadRequest` show "try connecting again".
+4. **Store** `conn` encrypted on the user's connection row. Never send it to the browser.
+5. **Before every run**: `res = client.refresh(piece, conn, client_secret)`; if
+   `res["refreshed"]`, save `res["connection"]`; then pass the connection as `auth` or in
+   `connections`. Optionally `client.validate_auth(piece, conn)` after connecting.
+
+```
+browser ──► Django /oauth/gmail/start ──► runner /oauth/authorize-url ──► redirect to Google
+Google ──► Django /oauth/callback?code&state ──► runner /oauth/exchange ──► store encrypted
+Django run ──► runner /oauth/refresh ──► runner /run-flow (connection in "connections")
+```
 
 ## Adding a piece
 

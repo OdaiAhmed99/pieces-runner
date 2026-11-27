@@ -80,6 +80,38 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(body, {"flow": {"trigger": {}}, "triggerPayload": {"body": {"a": 1}}, "connections": {"conn": "k"}, "runId": "r1"})
 
 
+class OAuthClientTests(unittest.TestCase):
+    def client(self, responses):
+        opener = FakeOpener(responses)
+        return PiecesClient("http://runner:8080/", "tok", retries=2, backoff=0, opener=opener), opener
+
+    def test_authorize_url_body(self):
+        c, op = self.client([(200, {"ok": True, "url": "https://x/auth?a=1", "codeVerifier": "v", "grantType": "authorization_code"})])
+        res = c.authorize_url("gmail", "cid", "https://d/cb", "st", props={"subdomain": "acme"})
+        self.assertEqual(res["url"], "https://x/auth?a=1")
+        self.assertEqual(op.requests[0].full_url, "http://runner:8080/oauth/authorize-url")
+        self.assertEqual(json.loads(op.requests[0].data), {"piece": "gmail", "redirectUrl": "https://d/cb", "state": "st", "clientId": "cid", "props": {"subdomain": "acme"}})
+
+    def test_exchange_returns_connection_and_is_not_retried(self):
+        c, op = self.client([(200, {"ok": True, "connection": {"type": "OAUTH2", "access_token": "a"}})])
+        self.assertEqual(c.exchange("gmail", "cid", "sec", "https://d/cb", "code1", code_verifier="v")["access_token"], "a")
+        self.assertEqual(json.loads(op.requests[0].data), {"piece": "gmail", "clientId": "cid", "clientSecret": "sec", "redirectUrl": "https://d/cb", "code": "code1", "codeVerifier": "v"})
+        c, op = self.client([(502, {"ok": False, "error": "Token request failed (invalid_client)"}), (200, {})])
+        with self.assertRaises(PiecesUnavailable):
+            c.exchange("gmail", "cid", "sec", "https://d/cb", "code1")
+        self.assertEqual(len(op.requests), 1)
+
+    def test_refresh(self):
+        c, op = self.client([(200, {"ok": True, "refreshed": True, "connection": {"access_token": "b"}})])
+        res = c.refresh("gmail", {"access_token": "a"}, "sec")
+        self.assertEqual(res, {"refreshed": True, "connection": {"access_token": "b"}})
+        self.assertEqual(json.loads(op.requests[0].data), {"piece": "gmail", "connection": {"access_token": "a"}, "force": False, "clientSecret": "sec"})
+
+    def test_validate_auth(self):
+        c, _ = self.client([(200, {"ok": True, "valid": False, "error": "bad key"})])
+        self.assertEqual(c.validate_auth("x", "k"), {"valid": False, "error": "bad key"})
+
+
 @unittest.skipUnless(os.environ.get("PIECES_RUNNER_URL") and os.environ.get("RUNNER_TOKEN"), "no live runner")
 class LiveTests(unittest.TestCase):
     def test_health_and_pieces(self):

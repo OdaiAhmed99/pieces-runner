@@ -90,7 +90,8 @@ Unsupported endpoints return 4xx on purpose: the engine's `retryFetch` retries 5
 
 ## Known limits
 
-- OAuth2 tokens are used as given. The runner never refreshes them; Django does.
+- OAuth2 tokens are used as given by `/run-action` and `/run-flow`; nothing refreshes them
+  automatically. Django calls `/oauth/refresh` before a run and saves the result.
 - `ctx.auth` for multi-auth pieces (gmail, slack, google-drive): a bare credential is shaped as the
   first auth type the piece declares (OAuth2). Send a typed value (`{type: 'CUSTOM_AUTH', props}`)
   to pick another.
@@ -99,3 +100,31 @@ Unsupported endpoints return 4xx on purpose: the engine's `retryFetch` retries 5
   or check the gmail piece with a real token before you rely on it.
 - Piece code can `console.log` whatever it likes; engine output goes to the runner's stdout.
   The runner never logs request bodies.
+
+## OAuth2 endpoints (where the logic comes from)
+
+The engine has no OAuth2 code: in Activepieces the authorize URL, code exchange and refresh live
+in the API server (`packages/server/api/src/app/app-connection/app-connection-service/oauth2/`).
+That code imports server-only modules (piece metadata DB, secret managers, axios, Fastify logger),
+so it does not compile standalone. It is **copied** into `src/oauth/oauth2.ts` (MIT; that folder is
+outside `ee/`) with a header naming the source files, ref and commit. Re-check it when you bump
+`activepiecesRef`:
+
+- `oauth2-util.ts`: `buildAuthorizationUrl` (default params, `extra`, `prompt`, PKCE,
+  placeholders, scope subset), `formatOAuth2Response`, `isExpired` (15-minute window).
+- `services/credentials-oauth2-service.ts`: `claim` (authorization_code and client_credentials,
+  BODY vs HEADER client auth, `code_verifier`) and `refresh` (non-null merge).
+- `@activepieces/shared` `resolveValueFromProps`.
+
+Differences: the caller passes `clientId`/`clientSecret` (or `OAUTH_<PIECE>_*` env) instead of the
+platform's secret manager; the caller passes `state`; native `fetch` instead of axios (no retry
+on the token call, 20 s timeout); a form-encoded token response is accepted; nothing is logged;
+vendor errors return only the OAuth `error` code and `error_description`.
+`cloud-oauth2-service.ts` (Activepieces' hosted OAuth apps) is not ported: it needs AP Cloud.
+
+There are no per-vendor branches in the server code at this ref. Vendor differences are declared in
+each piece's `PieceAuth.OAuth2` (`extra`, `prompt`, `pkce`, `pkceMethod`, `authorizationMethod`,
+`grantType`, `{props}` in URLs) and the runner honours all of them.
+
+`/validate-auth` uses the engine's `EXECUTE_VALIDATE_AUTH` operation (no `projectId`). Of the
+pieces in the default build none declares an auth `validate`, so they answer `valid: true`.

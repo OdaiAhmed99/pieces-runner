@@ -14,6 +14,9 @@ const CONNECTION_REF = /connections\[\s*['"]([^'"]+)['"]\s*\]/
 export type RunActionInput = { piece: string, action: string, props?: Record<string, unknown>, auth?: unknown, clientId?: string }
 export type RunFlowInput = { flow: unknown, triggerPayload?: unknown, connections?: Record<string, unknown>, runId?: string, clientId?: string }
 
+export type ValidateAuthInput = { piece: string, auth?: unknown }
+export type ValidateAuthResult = { ok: true, valid: boolean, error?: string }
+
 export type RunActionResult = { ok: true, output: unknown, durationMs: number }
 export type RunFlowResult = {
     ok: boolean
@@ -191,6 +194,40 @@ export class Runner {
                 ...(failedStep ? { failedStep } : {}),
                 durationMs: Date.now() - started,
             }
+        }
+        finally {
+            this.callbacks.closeRun(token)
+        }
+    }
+
+    /** Runs the piece's own auth check (EXECUTE_VALIDATE_AUTH). Pieces without one answer valid. */
+    async validateAuth(input: ValidateAuthInput): Promise<ValidateAuthResult> {
+        if (!input || typeof input.piece !== 'string') {
+            throw errors.badRequest('piece is required')
+        }
+        if (input.auth === undefined || input.auth === null) {
+            throw errors.badRequest('auth is required')
+        }
+        const piece = this.registry.get(input.piece)
+        const auth = toConnectionValue(input.auth, this.registry.authTypes(piece))
+        const { token } = this.callbacks.openRun({ runId: randomUUID(), projectId: 'validate-auth', flowId: 'validate-auth', connections: new Map() })
+        try {
+            const base = this.baseOperation('validate-auth', token)
+            delete base.projectId
+            const res = await this.engine.execute<{ valid: boolean, error?: string }>('EXECUTE_VALIDATE_AUTH', {
+                ...base,
+                piece: {
+                    packageType: 'REGISTRY',
+                    pieceType: 'OFFICIAL',
+                    pieceName: piece.packageName,
+                    pieceVersion: piece.version,
+                    platformId: PLATFORM_ID,
+                },
+                auth,
+            })
+            this.assertEngineOk(res)
+            const valid = res.response?.valid === true
+            return { ok: true, valid, ...(valid ? {} : { error: parsePieceError(res.response?.error).message }) }
         }
         finally {
             this.callbacks.closeRun(token)

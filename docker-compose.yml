@@ -11,6 +11,10 @@ services:
         PIECES: ${PIECES:-}
     image: pieces-runner:local
     restart: unless-stopped
+    # Optional OAUTH_<PIECE>_CLIENT_ID / _CLIENT_SECRET fallbacks and other settings from .env.
+    env_file:
+      - path: .env
+        required: false
     environment:
       RUNNER_TOKEN: ${RUNNER_TOKEN:?set RUNNER_TOKEN}
       ENGINE_POOL_SIZE: ${ENGINE_POOL_SIZE:-2}
@@ -19,6 +23,7 @@ services:
       JOB_TIMEOUT_MS: ${JOB_TIMEOUT_MS:-60000}
       DJANGO_STORE_URL: ${DJANGO_STORE_URL:-}
       DJANGO_STORE_TOKEN: ${DJANGO_STORE_TOKEN:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost/api/}
     # No published ports: Django reaches it as http://pieces-runner:8080 on the internal network.
     expose:
       - "8080"

@@ -6,6 +6,7 @@
     "slack",
     "twilio",
     "http",
-    "webhook"
+    "webhook",
+    "telegram-bot"
   ]
 }

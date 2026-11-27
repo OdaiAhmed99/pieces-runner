@@ -2,10 +2,11 @@ import { timingSafeEqual } from 'node:crypto'
 import Fastify, { FastifyInstance } from 'fastify'
 import { loadConfig } from './config'
 import { errors, RunnerError } from './errors'
-import { Runner, RunActionInput, RunFlowInput } from './runner'
+import { oauthHandlers } from './oauth/routes'
+import { Runner, RunActionInput, RunFlowInput, ValidateAuthInput } from './runner'
 
-export type RunnerLike = Pick<Runner, 'runAction' | 'runFlow'> & {
-    registry: Pick<Runner['registry'], 'list' | 'manifest'>
+export type RunnerLike = Pick<Runner, 'runAction' | 'runFlow' | 'validateAuth'> & {
+    registry: Pick<Runner['registry'], 'list' | 'manifest' | 'get'>
     engine: Pick<Runner['engine'], 'stats'>
 }
 
@@ -18,7 +19,7 @@ export function checkBearer(header: string | undefined, token: string): boolean 
     return given.length === expected.length && timingSafeEqual(given, expected)
 }
 
-export function buildServer(runner: RunnerLike, token: string): FastifyInstance {
+export function buildServer(runner: RunnerLike, token: string, options: { fetcher?: typeof fetch, env?: NodeJS.ProcessEnv } = {}): FastifyInstance {
     if (!token) {
         throw new Error('RUNNER_TOKEN must be set')
     }
@@ -73,6 +74,13 @@ export function buildServer(runner: RunnerLike, token: string): FastifyInstance 
 
     app.post('/run-action', async (req) => runner.runAction(req.body as RunActionInput))
     app.post('/run-flow', async (req) => runner.runFlow(req.body as RunFlowInput))
+    app.post('/validate-auth', async (req) => runner.validateAuth(req.body as ValidateAuthInput))
+
+    // OAuth2: stateless. Django keeps client secrets and tokens; nothing here is stored or logged.
+    const oauth = oauthHandlers({ registry: runner.registry, env: options.env, fetcher: options.fetcher })
+    app.post('/oauth/authorize-url', async (req) => oauth.authorizeUrl(req.body))
+    app.post('/oauth/exchange', async (req) => oauth.exchange(req.body))
+    app.post('/oauth/refresh', async (req) => oauth.refresh(req.body))
 
     return app
 }
