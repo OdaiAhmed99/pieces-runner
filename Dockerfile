@@ -30,6 +30,7 @@ COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --from=build --chown=node:node /app/engine ./engine
 COPY --from=build --chown=node:node /app/pieces ./pieces
+COPY --chown=node:node LICENSE THIRD_PARTY_LICENSES.md ./
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

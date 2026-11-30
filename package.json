@@ -2,6 +2,7 @@
   "name": "pieces-runner",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Runs Activepieces flows and piece actions for Django, using only the Activepieces engine and selected pieces.",
   "main": "dist/server.js",
   "engines": { "node": ">=22.15" },
