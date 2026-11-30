@@ -85,6 +85,9 @@ if [[ -z "$ONLY" ]]; then
   cp "$AP_DIR/dist/packages/engine/main.js" "$ROOT/engine/main.js"
   cp "$AP_DIR/dist/packages/engine/main.js.map" "$ROOT/engine/main.js.map"
 fi
+# Ship the Activepieces license of this ref next to the built engine and pieces (MIT notice).
+mkdir -p "$ROOT/engine"
+cp "$AP_DIR/LICENSE" "$ROOT/engine/ACTIVEPIECES-LICENSE"
 
 # 4. Pieces: tsc build via turbo (pulls in framework/common/shared), then the
 #    official CLI bundler, which inlines workspace + third-party code.

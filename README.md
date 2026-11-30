@@ -236,3 +236,8 @@ python3 -m unittest discover -s python           # Python client
 Integration tests run the real engine: the http piece against a local mock server, a two-step
 webhook → GET → POST flow end to end, a failing step, and a flow that references a connection it
 was not given.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The engine, the pieces and `src/oauth/oauth2.ts` come from
+Activepieces (MIT, outside its `ee/` folders); see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
